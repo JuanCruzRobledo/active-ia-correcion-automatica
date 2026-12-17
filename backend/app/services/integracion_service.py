@@ -8,6 +8,7 @@ quita asignaciones y nunca pisa un dato distinto (lo informa como conflicto).
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.moodle_config import normalizar_host
 from app.models.enums import RolEnum, TipoActividadEnum
 from app.repositories.comision_repository import (
     ComisionRepository,
@@ -134,7 +135,9 @@ class IntegracionService:
         if not actual.activa:
             return _conflicto(actual.id, "La universidad está dada de baja")
         if data.moodle_host:
-            if actual.moodle_host and not _igual(actual.moodle_host, data.moodle_host):
+            if actual.moodle_host and normalizar_host(actual.moodle_host) != normalizar_host(
+                data.moodle_host
+            ):
                 return _conflicto(actual.id, "Tiene otro campus configurado")
             if not actual.moodle_host:
                 actual.moodle_host = data.moodle_host

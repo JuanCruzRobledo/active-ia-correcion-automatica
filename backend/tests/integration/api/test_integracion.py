@@ -134,6 +134,16 @@ async def test_una_materia_de_otra_universidad_es_404(cliente):
     assert r.status_code == 404
 
 
+async def test_el_mismo_campus_escrito_distinto_no_es_conflicto(cliente):
+    await _put(cliente, "/universidades", {"nombre": "TUPaD", "moodle_host": "http://tup.example/"})
+    res = await _put(cliente, "/universidades",
+                     {"nombre": "TUPaD", "moodle_host": "https://TUP.example"})
+    assert res["estado"] == "existente"
+    otro = await _put(cliente, "/universidades",
+                      {"nombre": "TUPaD", "moodle_host": "https://otro.example"})
+    assert otro["estado"] == "conflicto"
+
+
 # --- Personas ---
 
 async def test_crea_un_tutor_sin_devolver_contrasena(cliente):
