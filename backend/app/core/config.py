@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     PASSWORD_MIN_LENGTH: int = 8
 
     # =========================================
+    # Integración servidor a servidor (/api/v1/integracion)
+    # =========================================
+    # SHA-256 (hex) de las claves de servicio aceptadas, separados por coma.
+    # Vacío => la integración no existe (404).
+    SERVICE_KEY_HASHES: str = ""
+
+    # =========================================
     # Gemini API (corrección e IA directa)
     # =========================================
     GEMINI_MODEL: str = "gemini-3.8-flash"
