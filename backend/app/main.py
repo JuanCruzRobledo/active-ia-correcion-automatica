@@ -291,6 +291,11 @@ def register_routers(app: FastAPI) -> None:
 
     app.include_router(universidades_router, prefix="/api/v1")
 
+    # Integración servidor a servidor (clave de servicio)
+    from app.routers.integracion import router as integracion_router
+
+    app.include_router(integracion_router, prefix="/api/v1")
+
 
 # Crear instancia de la aplicacion
 app = create_application()

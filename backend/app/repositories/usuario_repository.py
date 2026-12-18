@@ -193,6 +193,15 @@ class UsuarioRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_email(self, email: str) -> list[Usuario]:
+        """Cuentas con ese correo (no es único), sin distinguir mayúsculas."""
+        result = await self.db.execute(
+            select(Usuario)
+            .where(func.lower(Usuario.email) == email.strip().lower())
+            .order_by(Usuario.id)
+        )
+        return list(result.scalars().all())
+
     async def exists_username(self, username: str) -> bool:
         """
         Check if a username already exists.

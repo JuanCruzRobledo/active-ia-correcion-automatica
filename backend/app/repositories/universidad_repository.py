@@ -115,6 +115,15 @@ class UniversidadRepository:
         )
         return [(u, rol) for u, rol in result.all()]
 
+    async def get_by_nombre(self, nombre: str) -> Universidad | None:
+        """Universidad por nombre, sin distinguir mayúsculas (activa o no)."""
+        result = await self.db.execute(
+            select(Universidad).where(
+                func.lower(Universidad.nombre) == nombre.strip().lower()
+            )
+        )
+        return result.scalars().first()
+
     async def existe_con_nombre(self, nombre: str, *, excluir_id: int | None = None) -> bool:
         """True si ya existe una universidad con ese `nombre` (chequeo de duplicado)."""
         query = select(func.count()).select_from(Universidad).where(
