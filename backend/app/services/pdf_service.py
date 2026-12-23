@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.correccion import Correccion
 from app.models.rubrica import Rubrica
+from app.repositories.moodle_sync_repository import MoodleSyncRepository
 from app.repositories.correccion_repository import CorreccionRepository
 from app.repositories.rubrica_repository import RubricaRepository
 from app.services.politica_entrega import comentario_sin_recomendacion, texto_recomendacion_archivos
@@ -96,6 +97,10 @@ class PDFService:
         # y renderizamos el PDF (reportlab, CPU-bound) vía asyncio.to_thread para no
         # bloquear el event loop.
         snapshot = self._snapshot_correccion(correccion)
+        # Las entregas que llegan por la integración están seudonimizadas.
+        nombre = await MoodleSyncRepository(self.db).get_nombre_para_devolucion(correccion_id)
+        if nombre:
+            snapshot.entrega.alumno_nombre = nombre
         return await asyncio.to_thread(self._render_pdf_bytes, snapshot)
 
     def _snapshot_correccion(self, correccion: Correccion) -> SimpleNamespace:

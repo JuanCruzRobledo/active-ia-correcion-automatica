@@ -78,6 +78,8 @@ class MoodleGradeService:
         base_url: str,
         forzar: bool = False,
         verificar_moodle: bool = True,
+        clave_envio: str | None = None,
+        nombre_para_devolucion: str | None = None,
     ) -> MoodleSync:
         """Publica nota + feedback de una corrección en Moodle (idempotente + auditado).
 
@@ -208,6 +210,8 @@ class MoodleGradeService:
                 mensaje_error=str(e),
                 intento=intento,
                 enviado_por_id=usuario.id,
+                clave_envio=clave_envio,
+                nombre_para_devolucion=nombre_para_devolucion,
             ))
             code = (
                 status.HTTP_424_FAILED_DEPENDENCY
@@ -225,6 +229,8 @@ class MoodleGradeService:
             moodle_user_id=entrega.moodle_user_id,
             intento=intento,
             enviado_por_id=usuario.id,
+            clave_envio=clave_envio,
+            nombre_para_devolucion=nombre_para_devolucion,
         ))
 
     async def preview_correccion(
