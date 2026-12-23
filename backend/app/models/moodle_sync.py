@@ -48,6 +48,10 @@ class MoodleSync(Base, TimestampMixin):
     moodle_assignment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     moodle_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     mensaje_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Sólo envíos por la integración: identifica el pedido para no repetirlo.
+    clave_envio: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # La entrega llega seudonimizada; este nombre se usa nada más que en el PDF.
+    nombre_para_devolucion: Mapped[str | None] = mapped_column(String(150), nullable=True)
     intento: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     enviado_por_id: Mapped[int | None] = mapped_column(
         ForeignKey("usuarios.id"),

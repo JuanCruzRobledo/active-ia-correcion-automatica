@@ -25,6 +25,19 @@ class MoodleSyncRepository:
         )
         return result.scalars().first()
 
+    async def get_nombre_para_devolucion(self, correccion_id: int) -> str | None:
+        """El último nombre real informado para el PDF de esta corrección."""
+        result = await self.db.execute(
+            select(MoodleSync.nombre_para_devolucion)
+            .where(
+                MoodleSync.correccion_id == correccion_id,
+                MoodleSync.nombre_para_devolucion.is_not(None),
+            )
+            .order_by(MoodleSync.id.desc())
+            .limit(1)
+        )
+        return result.scalars().first()
+
     async def get_ultimo_estado_por_correcciones(
         self, correccion_ids: list[int]
     ) -> dict[int, tuple[MoodleSyncEstado, str | None]]:

@@ -544,6 +544,7 @@ class CorreccionService:
         raw_response: dict | None,
         ia_proveedor: str,
         metricas_extra: dict,
+        nota_decidida_por_tutor: bool = False,
     ) -> CorreccionResponse:
         """Valida `gemini_response` contra la rúbrica, calcula la nota determinística
         (IA-001), versiona la corrección anterior si existía (CRUD-003), persiste la
@@ -574,7 +575,11 @@ class CorreccionService:
         # IA-007: validar la respuesta contra la RÚBRICA antes de persistir. Una
         # alucinación (criterio faltante/inventado, peso cambiado, puntaje inflado) no
         # debe guardarse como corrección válida.
-        problemas = _problemas_respuesta_vs_rubrica(gemini_response.criterios, rubrica)
+        problemas = (
+            []
+            if nota_decidida_por_tutor
+            else _problemas_respuesta_vs_rubrica(gemini_response.criterios, rubrica)
+        )
         if problemas:
             logger.warning(
                 "IA-007: respuesta de %s divergente de la rúbrica (entrega %s): %s",
@@ -659,6 +664,9 @@ class CorreccionService:
             criterios_evaluados, gemini_response, rubrica
         )
 
+        if nota_decidida_por_tutor:
+            nota_final = Dec(str(gemini_response.nota))
+
         # Create new correction
         correccion_data = CorreccionCreate(
             entrega_id=entrega_id,
@@ -719,6 +727,7 @@ class CorreccionService:
         entrega_id: int,
         data: CorreccionExternaCreate,
         corregido_por_id: int,
+        nota_decidida_por_tutor: bool = False,
     ) -> CorreccionResponse:
         """
         Crea una corrección para una entrega YA SUBIDA, con un resultado calculado
@@ -801,6 +810,7 @@ class CorreccionService:
                 "tokens_salida": data.tokens_salida,
                 "ia_modelo": data.ia_modelo,
             },
+            nota_decidida_por_tutor=nota_decidida_por_tutor,
         )
 
     async def encolar_lote(
