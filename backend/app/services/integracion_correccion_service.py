@@ -37,6 +37,7 @@ from app.services.actividad_service import ActividadService
 from app.services.correccion_service import CorreccionService
 from app.services.entrega_service import EntregaService
 from app.services.moodle_grade_service import MoodleGradeService
+from app.services.reemplazo_de_nota_service import ReemplazoDeNotaService
 from app.services.rubrica_service import RubricaService
 
 _SIN_LIMITE = 10_000
@@ -270,13 +271,22 @@ class IntegracionCorreccionService:
     # --- Publicación en Moodle ---
 
     async def preview(
-        self, universidad_id: int, correccion_id: int, tutor_id: int, base_url: str
+        self,
+        universidad_id: int,
+        correccion_id: int,
+        tutor_id: int,
+        base_url: str,
+        nota: float | None = None,
     ) -> PreviewIntegracion:
         cuenta, ctx = await self._tutor_sobre_correccion(
             universidad_id, correccion_id, tutor_id
         )
         previa = await MoodleGradeService(self.db).preview_correccion(
-            correccion_id=correccion_id, usuario=cuenta, ctx=ctx, base_url=base_url
+            correccion_id=correccion_id,
+            usuario=cuenta,
+            ctx=ctx,
+            base_url=base_url,
+            nota=nota,
         )
         enviada = await MoodleSyncRepository(self.db).get_ultimo_enviado(correccion_id)
         return PreviewIntegracion(
@@ -296,7 +306,7 @@ class IntegracionCorreccionService:
         clave = str(data.clave_envio)
         enviada = await MoodleSyncRepository(self.db).get_ultimo_enviado(correccion_id)
         if enviada is None or enviada.clave_envio != clave:
-            enviada = await MoodleGradeService(self.db).subir_correccion(
+            envio = dict(
                 correccion_id=correccion_id,
                 comentario_final=data.comentario,
                 usuario=cuenta,
@@ -306,8 +316,16 @@ class IntegracionCorreccionService:
                 clave_envio=clave,
                 nombre_para_devolucion=data.nombre_para_devolucion,
             )
+            if data.reemplazo is None:
+                enviada = await MoodleGradeService(self.db).subir_correccion(**envio)
+                hecho = "publicada"
+            else:
+                enviada = await ReemplazoDeNotaService(self.db).reemplazar(
+                    data.reemplazo, universidad_id=universidad_id, envio=envio
+                )
+                hecho = "publicada reemplazando la nota"
             await self._auditar(
-                f"corrección {correccion_id} publicada", correccion_id, data.tutor_id
+                f"corrección {correccion_id} {hecho}", correccion_id, data.tutor_id
             )
         return PublicacionSalida(
             estado="ENVIADO", nota_enviada=enviada.nota_enviada, intento=enviada.intento
