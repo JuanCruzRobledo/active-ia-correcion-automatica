@@ -13,12 +13,12 @@ from sqlalchemy import JSON, select
 
 from app.core.config import settings
 from app.core.security import encrypt_api_key
-from app.models.correccion import Correccion
+from app.models.correccion import Correccion, CorreccionHistorial
 from app.models.moodle_sync import MoodleSync
 from app.models.usuario import Usuario
 from app.models.usuario_universidad import UsuarioUniversidad
 from app.services.correccion_service import CorreccionService
-from app.services.moodle_service import MoodleService
+from app.services.moodle_service import MoodleConnectionError, MoodleService
 from app.services.pdf_service import PDFService
 from tests.integration.api.test_integracion import (
     AUTH,
@@ -165,7 +165,10 @@ def moodle(monkeypatch):
 
     async def guardar(self, **kw):
         escrituras.append(kw)
-        notas[kw["moodle_user_id"]] = {"grade": "72", "timemodified": 1}
+        notas[kw["moodle_user_id"]] = {
+            "grade": str(float(kw["grade"])),
+            "timemodified": len(escrituras),
+        }
 
     async def leer(self, *a, **kw):
         return notas
@@ -182,7 +185,7 @@ def moodle(monkeypatch):
     monkeypatch.setattr(
         MoodleGradeService, "_nota_texto", staticmethod(lambda g, c, **kw: str(g))
     )
-    return escrituras
+    return SimpleNamespace(escrituras=escrituras, notas=notas)
 
 
 async def test_sin_clave_no_entra(cliente):
@@ -307,7 +310,7 @@ async def test_publica_una_sola_vez_y_el_nombre_va_solo_al_pdf(
         r = await cliente.post(ruta, json=cuerpo, headers=AUTH)
         assert r.status_code == 200, r.text
         assert r.json()["estado"] == "ENVIADO"
-    assert len(moodle) == 1
+    assert len(moodle.escrituras) == 1
     r = await cliente.get(previa, headers=AUTH)
     assert (r.json()["ya_enviada"], r.json()["clave_envio"]) == (True, clave)
 
@@ -331,3 +334,159 @@ async def test_publica_una_sola_vez_y_el_nombre_va_solo_al_pdf(
     assert vistos == ["Juana Prueba"]
     envio = (await db_session.execute(select(MoodleSync))).scalars().one()
     assert envio.clave_envio == clave
+
+
+async def _publicada(cliente, db_session):
+    """Una corrección con nota 72 ya publicada, y cómo pedirle el reemplazo."""
+    e = await _escenario(cliente, db_session)
+    base = f"{BASE}/universidades/{e.u}"
+    await cliente.put(
+        f"{base}/rubricas/{e.rubrica}", json={"moodle_assign_id": 41}, headers=AUTH
+    )
+    entrega, correccion = await _entrega_corregida(cliente, e)
+    ruta = f"{base}/correcciones/{correccion}/moodle"
+    cuerpo = {"tutor_id": e.tutor, "comentario": "Aprobado", "clave_envio": str(uuid.uuid4())}
+    assert (await cliente.post(ruta, json=cuerpo, headers=AUTH)).status_code == 200
+    previa = f"{ruta}/preview?tutor_id={e.tutor}&nota=90"
+    return SimpleNamespace(
+        e=e, ruta=ruta, previa=previa, correccion=correccion, cuerpo=cuerpo,
+        lectura=f"{base}/entregas/{entrega}/correccion",
+    )
+
+
+def _reemplazo(p, huella, clave=None, **cambios):
+    return {
+        "tutor_id": p.e.tutor,
+        "comentario": "Nota revisada",
+        "clave_envio": clave or str(uuid.uuid4()),
+        "forzar": True,
+        "reemplazo": {
+            "nota": 90,
+            "comentario_general": "Mejor",
+            "huella_campus": huella,
+            **cambios,
+        },
+    }
+
+
+async def _nota(cliente, p):
+    return float((await cliente.get(p.lectura, headers=AUTH)).json()["nota"])
+
+
+async def test_sin_confirmacion_no_se_pisa(cliente, db_session, moodle):
+    p = await _publicada(cliente, db_session)
+    otra = {**p.cuerpo, "clave_envio": str(uuid.uuid4())}
+    previa = (await cliente.get(p.previa, headers=AUTH)).json()
+    completo = _reemplazo(p, previa["huella_campus"])
+
+    # Sin reemplazo, forzado a secas, o reemplazo sin forzar: ninguno escribe.
+    assert (await cliente.post(p.ruta, json=otra, headers=AUTH)).status_code == 409
+    for cuerpo in (
+        {**otra, "forzar": True},
+        {**completo, "forzar": False},
+        {**completo, "reemplazo": {"nota": 90, "comentario_general": "x"}},
+    ):
+        assert (await cliente.post(p.ruta, json=cuerpo, headers=AUTH)).status_code == 422
+    assert len(moodle.escrituras) == 1
+    assert await _nota(cliente, p) == 72
+
+
+async def test_reemplaza_una_sola_vez_y_guarda_la_anterior(cliente, db_session, moodle):
+    p = await _publicada(cliente, db_session)
+    previa = (await cliente.get(p.previa, headers=AUTH)).json()
+    assert previa["nota_en_campus"] == previa["nota_publicada"] == "72.0"
+    assert (previa["campus_coincide"], previa["nota_a_enviar"]) == (True, "90.0")
+
+    cuerpo = _reemplazo(p, previa["huella_campus"])
+    for _ in range(2):
+        r = await cliente.post(p.ruta, json=cuerpo, headers=AUTH)
+        assert r.status_code == 200, r.text
+        assert r.json()["estado"] == "ENVIADO"
+
+    assert len(moodle.escrituras) == 2
+    assert await _nota(cliente, p) == 90
+    anterior = (await db_session.execute(select(CorreccionHistorial))).scalars().one()
+    assert float(anterior.nota) == 72
+    despues = (await cliente.get(p.previa, headers=AUTH)).json()
+    assert (despues["nota_publicada"], despues["clave_envio"]) == ("90.0", cuerpo["clave_envio"])
+
+
+async def test_si_el_campus_cambio_despues_de_confirmar_no_se_pisa(
+    cliente, db_session, moodle
+):
+    p = await _publicada(cliente, db_session)
+    vista = (await cliente.get(p.previa, headers=AUTH)).json()
+    moodle.notas[99] = {"grade": "30.0", "timemodified": 500}  # a mano
+
+    r = await cliente.post(p.ruta, json=_reemplazo(p, vista["huella_campus"]), headers=AUTH)
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error_code"] == "NOTA_CAMBIO"
+    assert len(moodle.escrituras) == 1
+    assert await _nota(cliente, p) == 72
+    # Vista de nuevo: avisa que no es la publicada y, confirmada, la pisa.
+    nueva = (await cliente.get(p.previa, headers=AUTH)).json()
+    assert (nueva["campus_coincide"], nueva["nota_en_campus"]) == (False, "30.0")
+    r = await cliente.post(p.ruta, json=_reemplazo(p, nueva["huella_campus"]), headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert len(moodle.escrituras) == 2
+
+
+async def test_si_moodle_falla_la_correccion_queda_como_estaba(
+    cliente, db_session, moodle, monkeypatch
+):
+    p = await _publicada(cliente, db_session)
+    previa = (await cliente.get(p.previa, headers=AUTH)).json()
+
+    async def caido(self, **kw):
+        raise MoodleConnectionError("sin red")
+
+    monkeypatch.setattr(MoodleService, "save_grade", caido)
+    r = await cliente.post(p.ruta, json=_reemplazo(p, previa["huella_campus"]), headers=AUTH)
+
+    assert r.status_code == 502, r.text
+    assert await _nota(cliente, p) == 72
+    assert (await db_session.execute(select(CorreccionHistorial))).scalars().all() == []
+
+
+async def test_una_recorreccion_cambia_el_desglose(cliente, db_session, moodle):
+    p = await _publicada(cliente, db_session)
+    previa = (await cliente.get(p.previa, headers=AUTH)).json()
+    criterio = {
+        "id": "C1",
+        "nombre": "Funciona",
+        "puntaje_obtenido": 90,
+        "puntaje_maximo": 100,
+        "estado": "WARNING",
+        "feedback": "Casi",
+    }
+
+    r = await cliente.post(
+        p.ruta,
+        json=_reemplazo(p, previa["huella_campus"], criterios=[criterio]),
+        headers=AUTH,
+    )
+
+    assert r.status_code == 200, r.text
+    leida = (await cliente.get(p.lectura, headers=AUTH)).json()
+    assert leida["id"] == p.correccion
+    assert [float(c["puntaje_obtenido"]) for c in leida["criterios"]] == [90]
+
+
+async def test_reemplazar_pide_un_tutor_de_la_comision(cliente, db_session, moodle):
+    p = await _publicada(cliente, db_session)
+    previa = (await cliente.get(p.previa, headers=AUTH)).json()
+    ajeno = (await _persona(cliente, p.e.u, "beto", "beto@example.com"))["id"]
+    otra = (await _put(cliente, "/universidades", {"nombre": "OTRA"}))["id"]
+    cuerpo = _reemplazo(p, previa["huella_campus"])
+
+    r = await cliente.post(p.ruta, json={**cuerpo, "tutor_id": ajeno}, headers=AUTH)
+    assert r.status_code == 403
+    r = await cliente.post(
+        p.ruta.replace(f"/universidades/{p.e.u}/", f"/universidades/{otra}/"),
+        json=cuerpo,
+        headers=AUTH,
+    )
+    assert r.status_code in (403, 404)
+    assert (await cliente.post(p.ruta, json=cuerpo)).status_code == 401
+    assert len(moodle.escrituras) == 1

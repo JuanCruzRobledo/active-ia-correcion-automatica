@@ -52,6 +52,10 @@ class PreviewCorreccion:
     link_devolucion: str
     ya_enviada: bool  # ya enviada por Active-IA (existe MoodleSync ENVIADO)
     ya_calificada_en_moodle: bool  # ya tiene nota en Moodle (aunque no la haya puesto Active-IA)
+    nota_publicada: str | None = None  # la del último envío de Active-IA
+    nota_en_campus: str | None = None  # la que hay hoy, legible como `nota_a_enviar`
+    campus_coincide: bool = False  # la de hoy es la que envió Active-IA
+    huella_campus: str = "sin_nota"  # cambia si alguien vuelve a calificar
 
 
 class GradeMapError(Exception):
@@ -240,8 +244,12 @@ class MoodleGradeService:
         usuario,
         ctx,
         base_url: str,
+        nota: float | None = None,
     ) -> PreviewCorreccion:
-        """Calcula lo que se enviaría a Moodle SIN enviarlo (para el modal)."""
+        """Calcula lo que se enviaría a Moodle SIN enviarlo (para el modal).
+
+        `nota` calcula el `nota_a_enviar` de una nota que todavía no se guardó.
+        """
         correccion = await self.correccion_repo.get_by_id_with_relations(correccion_id)
         if not correccion:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Corrección no encontrada")
@@ -286,7 +294,9 @@ class MoodleGradeService:
 
         try:
             grade = self._mapear_nota(
-                rubrica.tipo.value, float(correccion.nota), grade_config,
+                rubrica.tipo.value,
+                float(correccion.nota) if nota is None else nota,
+                grade_config,
                 moodle_host=moodle_host,
             )
         except GradeMapError as e:
@@ -299,8 +309,16 @@ class MoodleGradeService:
             nombre_alumno=entrega.alumno_nombre,
         )
         ya = await self.moodle_sync_repo.get_ultimo_enviado(correccion_id)
-        ya_en_moodle = await self._ya_calificada_en_moodle(
-            token, moodle_host, grade_config.instance_id, entrega.moodle_user_id
+        en_campus = (
+            await self.moodle.get_grades_full(token, moodle_host, grade_config.instance_id)
+        ).get(entrega.moodle_user_id)
+        ya_en_moodle = bool(entrega.moodle_user_id) and MoodleService.es_calificacion_real(
+            en_campus
+        )
+        nota_en_campus = (
+            self._nota_texto(float(en_campus["grade"]), grade_config, moodle_host=moodle_host)
+            if ya_en_moodle
+            else None
         )
 
         return PreviewCorreccion(
@@ -311,6 +329,14 @@ class MoodleGradeService:
             link_devolucion=link,
             ya_enviada=ya is not None,
             ya_calificada_en_moodle=ya_en_moodle,
+            nota_publicada=ya.nota_enviada if ya else None,
+            nota_en_campus=nota_en_campus,
+            campus_coincide=ya is not None and nota_en_campus == ya.nota_enviada,
+            huella_campus=(
+                f"{en_campus['grade']}@{en_campus.get('timemodified')}"
+                if ya_en_moodle
+                else "sin_nota"
+            ),
         )
 
     async def _ya_calificada_en_moodle(

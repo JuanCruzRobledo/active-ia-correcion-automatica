@@ -165,10 +165,11 @@ async def preview_publicacion(
     correccion_id: int,
     request: Request,
     tutor_id: int = Query(..., gt=0),
+    nota: float | None = Query(None, ge=0, le=100),
     s: IntegracionCorreccionService = Depends(_servicio),
 ):
     return await s.preview(
-        universidad_id, correccion_id, tutor_id, str(request.base_url)
+        universidad_id, correccion_id, tutor_id, str(request.base_url), nota
     )
 
 
